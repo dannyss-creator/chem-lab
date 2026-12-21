@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>課堂分組與點名系統 - 國立屏東女中 王建弘老師</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- html2pdf.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+    body {
+      font-family: 'Noto Sans TC', sans-serif;
+    }
+    .dragging {
+      opacity: 0.4;
+      transform: scale(0.98);
+    }
+    .drag-over {
+      border-color: #3b82f6 !important;
+      background-color: #eff6ff !important;
+    }
+
+    /* PDF 專用版面尺寸設計（固定 A4 標準顯示寬度，防止右側截斷） */
+    #pdfExportContainer {
+      width: 750px !important;
+      max-width: 750px !important;
+      box-sizing: border-box !important;
+      background-color: #ffffff !important;
+      color: #0f172a !important;
+      margin: 0 auto;
+      padding: 24px 28px !important;
+    }
+
+    .pdf-card {
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+    }
+
+    /* 浮動通知動畫 */
+    @keyframes slideInRight {
+      from { transform: translateX(100%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    .toast-animate {
+      animation: slideInRight 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* 原生列印備援支援 */
+    @media print {
+      body * {
+        visibility: hidden;
+      }
+      #printArea, #printArea * {
+        visibility: visible;
+      }
+      #printArea {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen pb-16 relative">
+
+  <!-- 浮動通知容器 (Toast Notifications) -->
+  <div id="toastContainer" class="fixed top-20 right-5 z-50 flex flex-col gap-2.5 max-w-sm pointer-events-none"></div>
+
+  <!-- 頂部 Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-200">
+          <i data-lucide="users" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900 leading-tight">課堂點名與自動分組系統</h1>
+          <p class="text-xs text-slate-500">
+            任課老師：<span class="font-semibold text-blue-700">國立屏東女中 王建弘老師</span>
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="loadSampleData()" class="text-xs sm:text-sm px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 font-medium transition flex items-center gap-1.5">
+          <i data-lucide="refresh-cw" class="w-4 h-4"></i> 載入範例名單
+        </button>
+        <button id="btnExportPDF" onclick="exportToPDF()" class="text-xs sm:text-sm px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-sm transition flex items-center gap-1.5">
+          <i data-lucide="file-down" class="w-4 h-4"></i> 匯出 PDF 檔案
+        </button>
+        <button onclick="triggerPrint()" class="text-xs sm:text-sm px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-black text-white font-medium transition flex items-center gap-1.5">
+          <i data-lucide="printer" class="w-4 h-4"></i> 列印
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+
+    <!-- 課堂資訊與參數設定面板 -->
+    <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+      <div class="flex items-center gap-2 mb-4 text-slate-800 font-bold border-b border-slate-100 pb-2">
+        <i data-lucide="calendar-clock" class="w-5 h-5 text-blue-600"></i>
+        <span>課堂基本資料設定</span>
+      </div>
+      
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">班級名稱</label>
+          <input type="text" id="inputClass" value="高二 3 班" placeholder="例：高一1班" 
+                 class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">上課日期</label>
+          <input type="date" id="inputDate" 
+                 class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">節次</label>
+          <input type="text" id="inputPeriod" value="第 3 節" placeholder="例：第 3 節" 
+                 class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">任課老師</label>
+          <div class="px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-slate-700 font-medium flex items-center justify-between">
+            <span>國立屏東女中 王建弘老師</span>
+            <i data-lucide="lock" class="w-4 h-4 text-slate-400"></i>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 步驟控制導航區 -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+      <!-- 1. 名單上傳與操作 -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+        <div>
+          <h2 class="font-bold text-slate-800 flex items-center gap-2 mb-3">
+            <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 text-xs flex items-center justify-center font-bold">1</span>
+            上傳 / 管理學生名單
+          </h2>
+          <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+            支援 CSV 格式（欄位順序：<code class="bg-slate-100 px-1 py-0.5 rounded text-blue-700 font-mono">座號,姓名</code>）。
+          </p>
+
+          <div class="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-4 text-center cursor-pointer transition relative bg-slate-50"
+               onclick="document.getElementById('csvFileInput').click()">
+            <input type="file" id="csvFileInput" accept=".csv,text/csv" class="hidden" onchange="handleFileUpload(event)">
+            <i data-lucide="upload-cloud" class="w-8 h-8 mx-auto text-blue-600 mb-1"></i>
+            <span class="text-xs font-semibold text-slate-700 block">點擊上傳 CSV 檔案</span>
+            <span class="text-[11px] text-slate-400">支援 UTF-8 編碼</span>
+          </div>
+
+          <div class="mt-4 pt-4 border-t border-slate-100">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">手動新增個別學生</label>
+            <div class="flex gap-2">
+              <input type="number" id="newSeat" placeholder="座號" class="w-20 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none">
+              <input type="text" id="newName" placeholder="姓名" class="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none">
+              <button onclick="addManualStudent()" class="px-3 py-1.5 bg-slate-800 hover:bg-black text-white text-xs font-medium rounded-lg transition">新增</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-4 pt-3 border-t border-slate-100 flex justify-between items-center text-xs text-slate-500">
+          <span>目前總人數：<b id="totalStudentCountText" class="text-slate-800 text-sm">0</b> 人</span>
+          <button onclick="clearAllStudents()" class="text-red-500 hover:text-red-700 transition">清空名單</button>
+        </div>
+      </div>
+
+      <!-- 2. 出缺席即時統計與銷假機制提示 -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="font-bold text-slate-800 flex items-center gap-2">
+              <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 text-xs flex items-center justify-center font-bold">2</span>
+              出缺席即時統計
+            </h2>
+            <div class="flex gap-1.5">
+              <button onclick="setAllAttendance(true)" class="text-xs px-2 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-medium rounded transition">全體出席</button>
+              <button onclick="setAllAttendance(false)" class="text-xs px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 font-medium rounded transition">全部重設</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 my-4">
+            <div class="bg-blue-50 border border-blue-100 rounded-xl p-3 text-center">
+              <span class="text-[11px] text-blue-600 font-medium block">應到人數</span>
+              <span id="statTotal" class="text-xl font-bold text-blue-900">0</span>
+            </div>
+            <div class="bg-emerald-50 border border-emerald-100 rounded-xl p-3 text-center">
+              <span class="text-[11px] text-emerald-600 font-medium block">實到人數</span>
+              <span id="statPresent" class="text-xl font-bold text-emerald-900">0</span>
+            </div>
+            <div class="bg-rose-50 border border-rose-100 rounded-xl p-3 text-center">
+              <span class="text-[11px] text-rose-600 font-medium block">缺席人數</span>
+              <span id="statAbsent" class="text-xl font-bold text-rose-900">0</span>
+            </div>
+          </div>
+
+          <div>
+            <span class="text-xs font-semibold text-slate-600 mb-1.5 block">缺席名單摘要：</span>
+            <div id="absentListSummary" class="min-h-[48px] p-2 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap gap-1.5 text-xs items-center">
+              <span class="text-slate-400 text-xs">目前全勤</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-3 p-2.5 bg-amber-50/70 border border-amber-200 rounded-xl text-[11px] text-amber-900 flex items-start gap-1.5">
+          <i data-lucide="info" class="w-3.5 h-3.5 text-amber-600 mt-0.5 shrink-0"></i>
+          <span><b>銷假補進機制：</b>缺席同學到校後點選卡片改為出席，系統將自動補入人數最少之小組，不影響既有組員與組長。</span>
+        </div>
+      </div>
+
+      <!-- 3. 自動分組設定 -->
+      <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+        <div>
+          <h2 class="font-bold text-slate-800 flex items-center gap-2 mb-3">
+            <span class="w-6 h-6 rounded-full bg-blue-100 text-blue-700 text-xs flex items-center justify-center font-bold">3</span>
+            隨機分組設定
+          </h2>
+          <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+            系統會自動排除缺席名單後隨機分配，並自動指派組長（標註 ⭐）。
+          </p>
+
+          <div class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">分組數量：</label>
+              <div class="flex items-center gap-3">
+                <input type="range" id="groupCountRange" min="2" max="10" value="5" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer" oninput="syncGroupInput(this.value)">
+                <input type="number" id="groupCountInput" min="2" max="20" value="5" class="w-16 px-2 py-1.5 border border-slate-300 rounded-lg text-center font-bold text-blue-700 focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm" oninput="syncGroupInput(this.value)">
+              </div>
+            </div>
+
+            <div class="p-3 bg-blue-50/50 rounded-xl border border-blue-100 text-xs text-slate-600 space-y-1">
+              <div class="flex justify-between">
+                <span>每組預估人數：</span>
+                <span id="estimatedGroupSize" class="font-bold text-blue-800">約 0 人</span>
+              </div>
+              <div class="flex justify-between">
+                <span>組長產生機制：</span>
+                <span class="text-blue-700">自動指派（支援手動點選更換）</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button onclick="executeGrouping()" class="w-full mt-4 py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm rounded-xl shadow-sm transition flex items-center justify-center gap-2">
+          <i data-lucide="shuffle" class="w-4 h-4"></i> 開始全新隨機分組
+        </button>
+      </div>
+
+    </div>
+
+    <!-- 學生名單點名專區 -->
+    <section class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="check-square" class="w-5 h-5 text-blue-600"></i>
+            學生點名表（點擊卡片切換 出席 / 缺席）
+          </h2>
+          <span class="text-xs text-slate-500">缺席者標示為紅色刪除線；若同學補點名改為出席，將會自動為其補分配組別。</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-2.5"></i>
+            <input type="text" id="searchStudent" placeholder="搜尋座號或姓名..." 
+                   class="pl-9 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg w-44 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                   oninput="renderAttendanceList()">
+          </div>
+          <select id="filterAttendance" onchange="renderAttendanceList()" class="text-xs border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none">
+            <option value="all">全部顯示</option>
+            <option value="present">僅看出席</option>
+            <option value="absent">僅看缺席</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="attendanceCardsContainer" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 gap-2.5 max-h-96 overflow-y-auto p-1">
+        <!-- 卡片清單 -->
+      </div>
+    </section>
+
+    <!-- 分組結果呈現與拖曳調整區 -->
+    <section id="groupResultsSection" class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
+        <div>
+          <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="layout-grid" class="w-5 h-5 text-indigo-600"></i>
+            分組結果（按住卡片可自由拖曳換組）
+          </h2>
+          <p class="text-xs text-slate-500">
+            按住學生卡片即可直接拖曳換組；點擊組員旁的 <span class="text-amber-500">⭐</span> 即可更換該組組長。
+          </p>
+        </div>
+        <button onclick="executeGrouping()" class="text-xs px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium flex items-center gap-1">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> 重新隨機分組
+        </button>
+      </div>
+
+      <div id="groupsContainer" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <!-- 分組卡片動態載入 -->
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== 專用 PDF 匯出畫布 (精密計算寬度，杜絕截斷) ==================== -->
+  <div style="position: absolute; left: -9999px; top: 0; width: 750px; overflow: visible;">
+    <div id="pdfExportContainer">
+      
+      <!-- 表頭抬頭 -->
+      <div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 14px;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+          <div>
+            <h1 style="font-size: 20px; font-weight: 800; color: #0f172a; margin: 0 0 5px 0;">國立屏東女中 學生課堂分組與出缺席記錄名冊</h1>
+            <div style="font-size: 12px; color: #334155; display: flex; gap: 16px; margin-top: 4px;">
+              <span>班級：<b id="pdfClass" style="color: #0f172a;"></b></span>
+              <span>上課日期：<b id="pdfDate" style="color: #0f172a;"></b></span>
+              <span>節次：<b id="pdfPeriod" style="color: #0f172a;"></b></span>
+              <span>任課教師：<b style="color: #1d4ed8;">國立屏東女中 王建弘老師</b></span>
+            </div>
+          </div>
+          <div style="text-align: right; font-size: 10px; color: #64748b; line-height: 1.4;">
+            <div>製表時間：<span id="pdfPrintTimestamp"></span></div>
+          </div>
+        </div>
+
+        <!-- 出缺席統計概況 -->
+        <div style="margin-top: 12px; display: flex; justify-content: space-between; background: #f8fafc; border: 1px solid #e2e8f0; padding: 8px 12px; border-radius: 6px; text-align: center; font-size: 11px;">
+          <div style="flex: 1;">應到人數：<b id="pdfStatTotal" style="font-size: 13px; color: #0f172a;"></b> 人</div>
+          <div style="flex: 1; border-left: 1px solid #cbd5e1;">實到人數：<b id="pdfStatPresent" style="font-size: 13px; color: #047857;"></b> 人</div>
+          <div style="flex: 1; border-left: 1px solid #cbd5e1;">缺席人數：<b id="pdfStatAbsent" style="font-size: 13px; color: #b91c1c;"></b> 人</div>
+          <div style="flex: 1; border-left: 1px solid #cbd5e1;">總分組數：<b id="pdfStatGroups" style="font-size: 13px; color: #4338ca;"></b> 組</div>
+        </div>
+
+        <!-- 缺席名單完整列出 -->
+        <div style="margin-top: 8px; font-size: 11px; color: #475569;">
+          <span style="font-weight: 700; color: #b91c1c;">缺席名單：</span>
+          <span id="pdfAbsentStudents" style="font-weight: 500;">全勤（無人缺席）</span>
+        </div>
+      </div>
+
+      <!-- 分組名單呈現區 (Flex 雙欄並列，確保右側不被截斷) -->
+      <div id="pdfGroupsGrid" style="display: flex; flex-wrap: wrap; justify-content: space-between; row-gap: 12px;">
+        <!-- 動態填入 -->
+      </div>
+
+      <!-- 頁尾宣告 -->
+      <div style="margin-top: 20px; padding-top: 10px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; font-size: 10px; color: #64748b;">
+        <span>註：標註 ⭐ 為該組組長</span>
+        <span>國立屏東女中 教學研發與課堂活動記錄</span>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    // --- 資料結構狀態 ---
+    let students = []; // { id, seat, name, isPresent }
+    let groups = [];   // [ { id: 1, name: "第 1 組", leaderId: "...", members: [...] }, ... ]
+
+    // 預載 30 位範例學生
+    const defaultStudents = [
+      { seat: 1, name: "陳亭伊" }, { seat: 2, name: "林佩臻" }, { seat: 3, name: "黃品瑄" },
+      { seat: 4, name: "張語恩" }, { seat: 5, name: "李欣諭" }, { seat: 6, name: "王品捷" },
+      { seat: 7, name: "吳采婕" }, { seat: 8, name: "劉子綾" }, { seat: 9, name: "蔡昀庭" },
+      { seat: 10, name: "楊詠晴" }, { seat: 11, name: "許宸瑜" }, { seat: 12, name: "鄭又綺" },
+      { seat: 13, name: "謝芯予" }, { seat: 14, name: "郭品妤" }, { seat: 15, name: "洪筠喬" },
+      { seat: 16, name: "曾語婕" }, { seat: 17, name: "廖苡婷" }, { seat: 18, name: "邱郁庭" },
+      { seat: 19, name: "周宜樺" }, { seat: 20, name: "徐詠欣" }, { seat: 21, name: "賴以諾" },
+      { seat: 22, name: "葉佳萱" }, { seat: 23, name: "蘇怡嘉" }, { seat: 24, name: "莊芷芸" },
+      { seat: 25, name: "江沛穎" }, { seat: 26, name: "呂姿穎" }, { seat: 27, name: "何芊霈" },
+      { seat: 28, name: "羅云襄" }, { seat: 29, name: "高子涵" }, { seat: 30, name: "潘靖璇" }
+    ];
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const today = new Date().toISOString().split('T')[0];
+      document.getElementById('inputDate').value = today;
+      loadSampleData();
+      lucide.createIcons();
+    });
+
+    // 提示通知訊息 (Toast Notification)
+    function showNotification(title, message) {
+      const container = document.getElementById('toastContainer');
+      const toast = document.createElement('div');
+      toast.className = 'toast-animate bg-white border-l-4 border-blue-600 shadow-xl rounded-xl p-3.5 text-slate-800 flex items-start gap-3 pointer-events-auto border border-slate-100 min-w-[280px]';
+      toast.innerHTML = `
+        <div class="p-1.5 bg-blue-50 text-blue-600 rounded-lg shrink-0 mt-0.5">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+        </div>
+        <div class="flex-1">
+          <div class="text-xs font-bold text-slate-900">${title}</div>
+          <div class="text-[12px] text-slate-600 mt-0.5 leading-relaxed">${message}</div>
+        </div>
+        <button onclick="this.parentElement.remove()" class="text-slate-400 hover:text-slate-600 text-xs ml-1">✕</button>
+      `;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        if (toast && toast.parentElement) {
+          toast.classList.add('opacity-0', 'transition-opacity', 'duration-300');
+          setTimeout(() => toast.remove(), 300);
+        }
+      }, 5000);
+    }
+
+    function loadSampleData() {
+      students = defaultStudents.map(s => ({
+        id: 'std_' + s.seat + '_' + Math.random().toString(36).substr(2, 5),
+        seat: s.seat,
+        name: s.name,
+        isPresent: true
+      }));
+      // 預設 2 位請假範例同學
+      if (students.length >= 16) {
+        students[3].isPresent = false; // #4 張語恩
+        students[14].isPresent = false; // #15 洪筠喬
+      }
+      updateStats();
+      renderAttendanceList();
+      executeGrouping();
+    }
+
+    function handleFileUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        parseCSV(e.target.result);
+      };
+      reader.readAsText(file);
+      event.target.value = '';
+    }
+
+    function parseCSV(text) {
+      const lines = text.split(/\r\n|\n/).map(l => l.trim()).filter(l => l.length > 0);
+      const parsed = [];
+
+      lines.forEach(line => {
+        const parts = line.split(',').map(p => p.trim());
+        if (parts.length >= 2) {
+          const seat = parseInt(parts[0], 10);
+          const name = parts[1];
+          if (!isNaN(seat) && name) {
+            parsed.push({
+              id: 'std_' + seat + '_' + Math.random().toString(36).substr(2, 5),
+              seat: seat,
+              name: name,
+              isPresent: true
+            });
+          }
+        }
+      });
+
+      if (parsed.length === 0) {
+        alert('無法解析該 CSV 檔案，請確認格式是否為：「座號,姓名」，例如：\n1,陳亭伊\n2,林佩臻');
+        return;
+      }
+
+      students = parsed.sort((a, b) => a.seat - b.seat);
+      updateStats();
+      renderAttendanceList();
+      executeGrouping();
+    }
+
+    function addManualStudent() {
+      const seatInput = document.getElementById('newSeat');
+      const nameInput = document.getElementById('newName');
+      const seat = parseInt(seatInput.value, 10);
+      const name = nameInput.value.trim();
+
+      if (isNaN(seat) || !name) {
+        alert('請輸入有效的座號與姓名！');
+        return;
+      }
+
+      const newStd = {
+        id: 'std_' + seat + '_' + Math.random().toString(36).substr(2, 5),
+        seat: seat,
+        name: name,
+        isPresent: true
+      };
+      students.push(newStd);
+      students.sort((a, b) => a.seat - b.seat);
+      seatInput.value = '';
+      nameInput.value = '';
+
+      updateStats();
+      renderAttendanceList();
+
+      // 若已有分組，自動補入
+      if (groups.length > 0) {
+        assignStudentToBalancedGroup(newStd);
+      }
+    }
+
+    function clearAllStudents() {
+      if (confirm('確定要清空整份學生名單嗎？')) {
+        students = [];
+        groups = [];
+        updateStats();
+        renderAttendanceList();
+        renderGroups();
+      }
+    }
+
+    // --- 核心出缺席切換與銷假補入邏輯 ---
+    function toggleAttendance(studentId) {
+      const st = students.find(s => s.id === studentId);
+      if (!st) return;
+
+      const wasPresent = st.isPresent;
+      st.isPresent = !st.isPresent;
+
+      updateStats();
+      renderAttendanceList();
+
+      if (!wasPresent && st.isPresent) {
+        // 由【缺席】變為【出席】：啟動銷假補入機制，不打亂原分組與組長
+        handleStudentReAttendance(st);
+      } else if (wasPresent && !st.isPresent) {
+        // 由【出席】變為【缺席】：將其從現有小組移除
+        handleStudentAbsent(st);
+      }
+    }
+
+    // 處理銷假到課：補入人數最少之小組
+    function handleStudentReAttendance(student) {
+      if (groups.length === 0) return;
+
+      // 檢查是否已經在某個小組內（防呆）
+      const alreadyInGroup = groups.some(g => g.members.some(m => m.id === student.id));
+      if (alreadyInGroup) return;
+
+      assignStudentToBalancedGroup(student);
+    }
+
+    // 自動補進人數最少的小組
+    function assignStudentToBalancedGroup(student) {
+      if (groups.length === 0) return;
+
+      // 尋找目前成員數最少的小組
+      let targetGroup = groups[0];
+      for (let i = 1; i < groups.length; i++) {
+        if (groups[i].members.length < targetGroup.members.length) {
+          targetGroup = groups[i];
+        }
+      }
+
+      // 將學生加入該組（原小組長保持原樣，不被替換）
+      targetGroup.members.push({ ...student });
+
+      // 若該組原先因故沒有小組長，才設定為組長
+      if (!targetGroup.leaderId) {
+        targetGroup.leaderId = student.id;
+      }
+
+      renderGroups();
+
+      // 彈跳視窗通知老師
+      showNotification(
+        '同學補點名銷假出席',
+        `座號 #${student.seat} <b>${student.name}</b> 同學已改為出席，系統已自動安排加入 <b>${targetGroup.name}</b>（不影響各組原有組長與名單）。`
+      );
+    }
+
+    // 處理改為缺席：自小組中移除
+    function handleStudentAbsent(student) {
+      if (groups.length === 0) return;
+
+      groups.forEach(g => {
+        const idx = g.members.findIndex(m => m.id === student.id);
+        if (idx !== -1) {
+          g.members.splice(idx, 1);
+          // 若原組長請假，自動重新指派第一位組員為組長
+          if (g.leaderId === student.id) {
+            g.leaderId = g.members.length > 0 ? g.members[0].id : null;
+          }
+        }
+      });
+
+      renderGroups();
+      showNotification(
+        '出缺席狀態變更',
+        `座號 #${student.seat} <b>${student.name}</b> 同學已標記為缺席，已自所屬小組名單中移除。`
+      );
+    }
+
+    function setAllAttendance(status) {
+      students.forEach(s => s.isPresent = status);
+      updateStats();
+      renderAttendanceList();
+      
+      if (!status) {
+        // 全部標記缺席時清空各組成員
+        groups.forEach(g => { g.members = []; g.leaderId = null; });
+        renderGroups();
+      } else {
+        // 全部出席時，若原先已有組別結構，則重新進行均衡分組
+        executeGrouping();
+      }
+    }
+
+    function updateStats() {
+      const total = students.length;
+      const present = students.filter(s => s.isPresent).length;
+      const absent = total - present;
+
+      document.getElementById('statTotal').innerText = total;
+      document.getElementById('statPresent').innerText = present;
+      document.getElementById('statAbsent').innerText = absent;
+      document.getElementById('totalStudentCountText').innerText = total;
+
+      const absentContainer = document.getElementById('absentListSummary');
+      const absentStudents = students.filter(s => !s.isPresent);
+      
+      if (absentStudents.length === 0) {
+        absentContainer.innerHTML = '<span class="text-slate-400 text-xs">全勤（目前無人缺席）</span>';
+      } else {
+        absentContainer.innerHTML = absentStudents.map(s => `
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-xs font-medium border border-rose-200">
+            #${s.seat} ${s.name}
+          </span>
+        `).join('');
+      }
+
+      updateEstimatedGroupSize();
+    }
+
+    function syncGroupInput(val) {
+      val = parseInt(val, 10);
+      if (isNaN(val) || val < 2) val = 2;
+      document.getElementById('groupCountRange').value = val;
+      document.getElementById('groupCountInput').value = val;
+      updateEstimatedGroupSize();
+    }
+
+    function updateEstimatedGroupSize() {
+      const presentCount = students.filter(s => s.isPresent).length;
+      const groupCount = parseInt(document.getElementById('groupCountInput').value, 10) || 5;
+      if (presentCount === 0) {
+        document.getElementById('estimatedGroupSize').innerText = '0 人';
+        return;
+      }
+      const minPer = Math.floor(presentCount / groupCount);
+      const remainder = presentCount % groupCount;
+      if (remainder === 0) {
+        document.getElementById('estimatedGroupSize').innerText = `每組 ${minPer} 人`;
+      } else {
+        document.getElementById('estimatedGroupSize').innerText = `每組 ${minPer} ~ ${minPer + 1} 人`;
+      }
+    }
+
+    function renderAttendanceList() {
+      const container = document.getElementById('attendanceCardsContainer');
+      const query = document.getElementById('searchStudent').value.trim().toLowerCase();
+      const filter = document.getElementById('filterAttendance').value;
+
+      const filtered = students.filter(s => {
+        const matchesQuery = s.name.toLowerCase().includes(query) || s.seat.toString().includes(query);
+        if (!matchesQuery) return false;
+        if (filter === 'present') return s.isPresent;
+        if (filter === 'absent') return !s.isPresent;
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="col-span-full py-8 text-center text-slate-400 text-xs">無符合條件之學生</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(s => {
+        const isPresent = s.isPresent;
+        return `
+          <div onclick="toggleAttendance('${s.id}')"
+               class="cursor-pointer border rounded-xl p-2.5 transition flex flex-col justify-between select-none ${
+                 isPresent 
+                   ? 'bg-white border-slate-200 hover:border-blue-400 hover:shadow-sm' 
+                   : 'bg-rose-50/60 border-rose-200 text-rose-400 opacity-75'
+               }">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-mono px-1.5 py-0.5 rounded ${
+                isPresent ? 'bg-slate-100 text-slate-600 font-semibold' : 'bg-rose-200/60 text-rose-800 font-bold'
+              }">#${s.seat}</span>
+              <span class="text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                isPresent ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'
+              }">
+                ${isPresent ? '出席' : '缺席'}
+              </span>
+            </div>
+            <div class="mt-2 text-center">
+              <div class="text-sm font-bold ${isPresent ? 'text-slate-800' : 'line-through text-slate-400'}">${s.name}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function executeGrouping() {
+      const presentStudents = students.filter(s => s.isPresent);
+      const groupCount = parseInt(document.getElementById('groupCountInput').value, 10) || 5;
+
+      if (presentStudents.length === 0) {
+        alert('目前無任何出席學生可進行分組！請先檢查出席狀況。');
+        return;
+      }
+
+      const activeGroupCount = Math.min(groupCount, presentStudents.length);
+
+      // Fisher-Yates 隨機洗牌
+      const shuffled = [...presentStudents];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+
+      groups = Array.from({ length: activeGroupCount }, (_, i) => ({
+        id: i + 1,
+        name: `第 ${i + 1} 組`,
+        leaderId: null,
+        members: []
+      }));
+
+      shuffled.forEach((student, index) => {
+        const targetGroupIndex = index % activeGroupCount;
+        groups[targetGroupIndex].members.push({ ...student });
+      });
+
+      // 自動指定各組第 1 位為小組長
+      groups.forEach(g => {
+        if (g.members.length > 0) {
+          g.leaderId = g.members[0].id;
+        }
+      });
+
+      renderGroups();
+      showNotification('分組完成', `已成功將出席的 ${presentStudents.length} 位同學分為 ${activeGroupCount} 組，並指派各組小組長。`);
+    }
+
+    function renderGroups() {
+      const container = document.getElementById('groupsContainer');
+
+      if (groups.length === 0) {
+        container.innerHTML = `<div class="col-span-full py-12 text-center text-slate-400">尚未產生分組，請點選上方「開始全新隨機分組」。</div>`;
+        return;
+      }
+
+      container.innerHTML = groups.map(g => {
+        const leader = g.members.find(m => m.id === g.leaderId);
+        return `
+          <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col justify-between transition min-h-[220px]"
+               ondragover="handleDragOver(event)"
+               ondragleave="handleDragLeave(event)"
+               ondrop="handleDrop(event, ${g.id})">
+            
+            <div>
+              <div class="flex items-center justify-between border-b border-slate-200 pb-2.5 mb-3">
+                <div class="flex items-center gap-2">
+                  <span class="w-3 h-3 rounded-full bg-blue-600"></span>
+                  <span class="font-bold text-slate-800 text-sm">${g.name}</span>
+                  <span class="text-xs text-slate-500 font-medium">(${g.members.length} 人)</span>
+                </div>
+                ${leader ? `
+                  <span class="text-xs px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-semibold border border-amber-200 flex items-center gap-1">
+                    <span>⭐ 組長: ${leader.name}</span>
+                  </span>
+                ` : ''}
+              </div>
+
+              <div class="space-y-1.5 min-h-[100px]">
+                ${g.members.map(m => {
+                  const isLeader = m.id === g.leaderId;
+                  return `
+                    <div draggable="true"
+                         ondragstart="handleDragStart(event, '${m.id}',${g.id})"
+                         ondragend="handleDragEnd(event)"
+                         class="bg-white border ${isLeader ? 'border-amber-300 ring-1 ring-amber-200' : 'border-slate-200'} 
+                                rounded-xl px-3 py-2 flex items-center justify-between text-xs cursor-move hover:shadow-sm transition select-none">
+                      <div class="flex items-center gap-2">
+                        <span class="font-mono text-slate-400 text-[11px]">#${m.seat}</span>
+                        <span class="font-semibold text-slate-800 ${isLeader ? 'text-blue-900 font-bold' : ''}">${m.name}</span>${isLeader ? '<span class="text-[10px] bg-amber-400 text-amber-950 font-black px-1 rounded">組長</span>' : ''}
+                      </div>
+
+                      <button onclick="setLeader(${g.id}, '${m.id}')" 
+                              title="指派為組長"
+                              class="text-sm p-1 rounded hover:bg-amber-50 transition ${isLeader ? 'text-amber-500' : 'text-slate-300 hover:text-amber-400'}">
+                        ⭐
+                      </button>
+                    </div>
+                  `;
+                }).join('')}
+                ${g.members.length === 0 ? '<div class="text-center py-6 text-slate-400 text-xs">拖曳組員至此組</div>' : ''}
+              </div>
+            </div>
+
+          </div>
+        `;
+      }).join('');
+
+      lucide.createIcons();
+    }
+
+    function setLeader(groupId, memberId) {
+      const g = groups.find(x => x.id === groupId);
+      if (g) {
+        g.leaderId = memberId;
+        renderGroups();
+      }
+    }
+
+    // --- 拖曳換組 ---
+    let draggedData = null;
+
+    function handleDragStart(event, memberId, fromGroupId) {
+      draggedData = { memberId, fromGroupId };
+      event.target.classList.add('dragging');
+      event.dataTransfer.effectAllowed = 'move';
+    }
+
+    function handleDragEnd(event) {
+      event.target.classList.remove('dragging');
+      document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+      draggedData = null;
+    }
+
+    function handleDragOver(event) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      const container = event.currentTarget;
+      if (!container.classList.contains('drag-over')) {
+        container.classList.add('drag-over');
+      }
+    }
+
+    function handleDragLeave(event) {
+      event.currentTarget.classList.remove('drag-over');
+    }
+
+    function handleDrop(event, toGroupId) {
+      event.preventDefault();
+      event.currentTarget.classList.remove('drag-over');
+      if (!draggedData) return;
+
+      const { memberId, fromGroupId } = draggedData;
+      if (fromGroupId === toGroupId) return;
+
+      const fromGroup = groups.find(g => g.id === fromGroupId);
+      const toGroup = groups.find(g => g.id === toGroupId);
+      if (!fromGroup || !toGroup) return;
+
+      const memberIndex = fromGroup.members.findIndex(m => m.id === memberId);
+      if (memberIndex === -1) return;
+
+      const [member] = fromGroup.members.splice(memberIndex, 1);
+      toGroup.members.push(member);
+
+      if (fromGroup.leaderId === memberId) {
+        fromGroup.leaderId = fromGroup.members.length > 0 ? fromGroup.members[0].id : null;
+      }
+      if (!toGroup.leaderId) {
+        toGroup.leaderId = member.id;
+      }
+
+      renderGroups();
+    }
+
+    // --- 準備 PDF 內容（防止截斷的百分比佈局） ---
+    function preparePDFContent() {
+      const className = document.getElementById('inputClass').value.trim() || '高二3班';
+      const dateVal = document.getElementById('inputDate').value || new Date().toISOString().split('T')[0];
+      const periodVal = document.getElementById('inputPeriod').value.trim() || '第 3 節';
+
+      document.getElementById('pdfClass').innerText = className;
+      document.getElementById('pdfDate').innerText = dateVal;
+      document.getElementById('pdfPeriod').innerText = periodVal;
+      document.getElementById('pdfPrintTimestamp').innerText = new Date().toLocaleString('zh-TW');
+
+      const total = students.length;
+      const present = students.filter(s => s.isPresent).length;
+      const absent = total - present;
+
+      document.getElementById('pdfStatTotal').innerText = total;
+      document.getElementById('pdfStatPresent').innerText = present;
+      document.getElementById('pdfStatAbsent').innerText = absent;
+      document.getElementById('pdfStatGroups').innerText = groups.length;
+
+      const absentStudents = students.filter(s => !s.isPresent);
+      document.getElementById('pdfAbsentStudents').innerText = 
+        absentStudents.length > 0 
+          ? absentStudents.map(s => `#${s.seat} ${s.name}`).join('、 ') 
+          : '全勤（無人缺席）';
+
+      // 產生嚴格 48.5% 寬度的雙欄卡片，保證右側完全保留安全邊距不被切斷
+      const pdfGrid = document.getElementById('pdfGroupsGrid');
+      pdfGrid.innerHTML = groups.map(g => {
+        const leader = g.members.find(m => m.id === g.leaderId);
+        return `
+          <div class="pdf-card" style="width: 48.5%; box-sizing: border-box; border: 1px solid #94a3b8; border-radius: 6px; padding: 8px 10px; background: #ffffff;">
+            <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-bottom: 6px;">
+              <span style="font-weight: 800; font-size: 12px; color: #0f172a;">${g.name} (${g.members.length} 人)</span>
+              <span style="font-size: 10.5px; color: #475569;">組長：<b style="color: #b45309;">${leader ? leader.name : '未指派'}</b></span>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px; font-size: 10.5px;">
+              ${g.members.map(m => {
+                const isLeader = m.id === g.leaderId;
+                return `
+                  <div style="width: 48.5%; box-sizing: border-box; display: flex; justify-content: space-between; align-items: center; padding: 2px 5px; border-radius: 4px; ${isLeader ? 'background: #fef3c7; font-weight: bold; color: #78350f;' : 'background: #f8fafc; color: #334155;'}">
+                    <span>#${m.seat}${m.name}</span>
+                    <span>${isLeader ? '⭐組長' : ''}</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      return { className, dateVal };
+    }
+
+    // --- 匯出 PDF 功能（修正右側截斷問題） ---
+    function exportToPDF() {
+      if (groups.length === 0) {
+        alert('目前無分組結果，請先點擊「開始全新隨機分組」！');
+        return;
+      }
+
+      const { className, dateVal } = preparePDFContent();
+      const exportElement = document.getElementById('pdfExportContainer');
+      const btn = document.getElementById('btnExportPDF');
+
+      const originalText = btn.innerHTML;
+      btn.innerHTML = `<span class="animate-spin mr-1">⏳</span> 輸出中...`;
+      btn.disabled = true;
+
+      // 嚴格鎖定 A4 比例與邊距，徹底杜絕右側截斷
+      const opt = {
+        margin:       [10, 10, 10, 10],
+        filename:     `${className}_學生分組記錄表_${dateVal}.pdf`,
+        image:        { type: 'jpeg', quality: 0.98 },
+        html2canvas:  { 
+          scale: 2, 
+          useCORS: true, 
+          logging: false,
+          scrollY: 0,
+          scrollX: 0,
+          windowWidth: 1024 // 強制以桌機標準解析度渲染畫布
+        },
+        jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+      };
+
+      html2pdf().set(opt).from(exportElement).save().then(() => {
+        btn.innerHTML = originalText;
+        btn.disabled = false;
+      }).catch(err => {
+        console.error(err);
+        alert('匯出時發生錯誤，建議點擊右上角「列印」按鈕直接另存為 PDF。');
+        btn.innerHTML = originalText;
+        btn.disabled = false;
+      });
+    }
+
+    // 原生列印備援
+    function triggerPrint() {
+      if (groups.length === 0) {
+        alert('請先進行分組！');
+        return;
+      }
+      preparePDFContent();
+      
+      let printArea = document.getElementById('printArea');
+      if (!printArea) {
+        printArea = document.createElement('div');
+        printArea.id = 'printArea';
+        document.body.appendChild(printArea);
+      }
+      printArea.innerHTML = document.getElementById('pdfExportContainer').innerHTML;
+
+      window.print();
+    }
+  </script>
+</body>
+</html>
